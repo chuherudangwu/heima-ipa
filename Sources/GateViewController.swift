@@ -643,9 +643,9 @@ final class GateViewController: UIViewController, UITextFieldDelegate {
     }
 
     private func applyServerInfo() {
-        if !XbzhanAPI.softName.isEmpty {
-            nameLabel.text = XbzhanAPI.softName == AppConfig.appTitle ? AppConfig.appTitle : XbzhanAPI.softName
-        }
+        // 标题固定用本地 appTitle：后台「软件名称」可能是历史名（如黑马定制），
+        // 直接下发会盖掉我们定的展示名，这里不让它覆盖。
+        nameLabel.text = AppConfig.appTitle
         let notice = XbzhanAPI.softNotice.trimmingCharacters(in: .whitespacesAndNewlines)
         let df = DateFormatter()
         df.dateFormat = "MM-dd HH:mm"
