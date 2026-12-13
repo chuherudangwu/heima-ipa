@@ -1,0 +1,95 @@
+name: build-heima-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore app icon
+        run: |
+          set -e
+          ICON="Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          base64 -D -i Resources/icon-1024.png.b64 -o "$ICON"
+          ls -l "$ICON"
+          test "$(head -c 4 "$ICON")" = "$(printf '\211PNG')"
+          echo "icon ok"
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew update >/dev/null 2>&1 || true
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml --project .
+
+      - name: Build unsigned .app
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project HEIMA.xcodeproj \
+            -scheme HEIMA \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS=arm64 \
+            build 2>&1 | tail -50
+
+      - name: Package Payload -> ipa
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/HEIMA.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.zhudong.heima" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 黑马竞价" "$APP/Info.plist" || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName 黑马竞价" "$APP/Info.plist" || true
+          rm -rf out && mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          find out/Payload -name "*.dSYM" -prune -exec rm -rf {} +
+          cd out && zip -qry HEIMA.ipa Payload
+          ls -lh HEIMA.ipa
+          echo "--- 内容自检 ---"
+          unzip -l HEIMA.ipa | head -40
+          unzip -l HEIMA.ipa | grep -q 'Payload/HEIMA.app/www/index.html'
+          lipo -info "Payload/HEIMA.app/HEIMA"
+          md5 HEIMA.ipa
+
+      - name: Upload ipa (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HEIMA-ipa
+          path: out/HEIMA.ipa
+          if-no-files-found: error
+
+      - name: Publish release with ipa
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 黑马竞价 build ${{ github.run_number }}
+          body: |
+            未签名 ipa，arm64，iOS 13+，用全能签重签安装。
+            内置卡密验证门：验证通过后才加载主程序页面。
+          files: out/HEIMA.ipa
+          fail_on_unmatched_files: true
